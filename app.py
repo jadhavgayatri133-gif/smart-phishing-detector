@@ -23,7 +23,14 @@ st.set_page_config(
     layout="centered"
 )
 
+# ================== ADMIN PASSWORD (change this to your own) ==================
+ADMIN_PASSWORD = "gayatri04"
+
 # ================== CUSTOM CSS ==================
+# NOTE: har custom box ab explicit text `color` bhi set karta hai, taaki
+# Streamlit ka light theme use karne par bhi text saaf dikhe (pehle sirf
+# background color set tha, text color theme se aata tha — light theme mein
+# dark background + dark text ban jata tha, isliye padhna mushkil hota tha).
 st.markdown("""
 <style>
     .title-text { font-size: 42px; font-weight: 800; text-align: center; color: #00d4ff; margin-bottom: 0px; }
@@ -35,11 +42,13 @@ st.markdown("""
         font-size: 20px; font-weight: bold; color: #d1fae5; text-align: center; }
     .result-phishing { background-color: #7f1d1d; border-left: 6px solid #ef4444; padding: 20px; border-radius: 10px;
         font-size: 20px; font-weight: bold; color: #fecaca; text-align: center; }
-    .reason-box { background-color: #1f2937; border-radius: 8px; padding: 12px 16px; margin-bottom: 8px; font-size: 15px; }
+    .reason-box { background-color: #1f2937; border-radius: 8px; padding: 12px 16px; margin-bottom: 8px;
+        font-size: 15px; color: #f3f4f6 !important; }
     .verified-badge { background-color: #1e3a8a; border-left: 6px solid #3b82f6; padding: 10px 16px; border-radius: 8px;
-        font-size: 14px; margin-top: 10px; }
+        font-size: 14px; margin-top: 10px; color: #dbeafe !important; }
     .brand-alert { background-color: #78350f; border-left: 6px solid #f59e0b; padding: 12px 16px; border-radius: 8px;
-        font-size: 15px; margin-top: 10px; margin-bottom: 10px; }
+        font-size: 15px; margin-top: 10px; margin-bottom: 10px; color: #fef3c7 !important; }
+    .reason-box b, .verified-badge b, .brand-alert b { color: inherit; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -86,7 +95,11 @@ TEXT = {
         'page_fetch_fail': "⚠️ Page content could not be fetched — Favicon/Redirect/Iframe kept neutral.",
         'features_expander': "🔎 See all features",
         'history_heading': "#### 🕘 Recent Checks (From Database — Permanent)",
-        'clear_history': "🗑️ Clear All History",
+        'clear_history_expander': "🔒 Clear History (Admin only)",
+        'admin_password_label': "Enter admin password to clear history:",
+        'admin_password_button': "🗑️ Confirm Delete",
+        'admin_password_wrong': "❌ Incorrect password — history was NOT cleared.",
+        'admin_password_success': "✅ History cleared.",
         'batch_intro': "Upload a CSV file with a column named **`url`** — all URLs will be checked at once.",
         'batch_upload': "Choose a CSV file",
         'batch_bad_csv': "⚠️ Could not read the CSV file. Check the format.",
@@ -144,7 +157,11 @@ TEXT = {
         'page_fetch_fail': "⚠️ पेज कंटेंट लोड नहीं हो पाया — Favicon/Redirect/Iframe न्यूट्रल रखे गए।",
         'features_expander': "🔎 सभी फीचर्स देखें",
         'history_heading': "#### 🕘 हाल की जांचें (डेटाबेस से — स्थायी)",
-        'clear_history': "🗑️ पूरी हिस्ट्री हटाएं",
+        'clear_history_expander': "🔒 हिस्ट्री हटाएं (केवल एडमिन)",
+        'admin_password_label': "हिस्ट्री हटाने के लिए एडमिन पासवर्ड डालें:",
+        'admin_password_button': "🗑️ हटाना पक्का करें",
+        'admin_password_wrong': "❌ गलत पासवर्ड — हिस्ट्री नहीं हटाई गई।",
+        'admin_password_success': "✅ हिस्ट्री हटा दी गई।",
         'batch_intro': "एक CSV फाइल अपलोड करें जिसमें **`url`** नाम का कॉलम हो — सभी URLs एक साथ जांचे जाएंगे।",
         'batch_upload': "CSV फाइल चुनें",
         'batch_bad_csv': "⚠️ CSV फाइल पढ़ी नहीं जा सकी। फॉर्मेट जांचें।",
@@ -677,9 +694,17 @@ with tab1:
         st.markdown("---")
         st.markdown(t['history_heading'])
         st.dataframe(hist_df, use_container_width=True, hide_index=True)
-        if st.button(t['clear_history']):
-            clear_history()
-            st.rerun()
+
+        # ---- Password-protected clear history ----
+        with st.expander(t['clear_history_expander']):
+            pwd = st.text_input(t['admin_password_label'], type="password", key="admin_pwd_input")
+            if st.button(t['admin_password_button'], key="admin_pwd_confirm"):
+                if pwd == ADMIN_PASSWORD:
+                    clear_history()
+                    st.success(t['admin_password_success'])
+                    st.rerun()
+                else:
+                    st.error(t['admin_password_wrong'])
 
 # ---------------------------------------------------------------
 # TAB 2: BATCH SCAN
