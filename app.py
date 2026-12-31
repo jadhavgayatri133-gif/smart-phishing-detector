@@ -24,7 +24,7 @@ st.set_page_config(
 )
 
 # ================== ADMIN PASSWORD (change this to your own) ==================
-ADMIN_PASSWORD = "gayatri04"
+ADMIN_PASSWORD = st.secrets["ADMIN_PASSWORD"]
 
 # ================== CUSTOM CSS ==================
 # NOTE: har custom box ab explicit text `color` bhi set karta hai, taaki
