@@ -10,6 +10,8 @@ from datetime import datetime
 from urllib.parse import urlparse, urljoin
 from concurrent.futures import ThreadPoolExecutor
 import io
+import cv2
+import numpy as np
 
 import whois
 import dns.resolver
@@ -24,7 +26,10 @@ st.set_page_config(
 )
 
 # ================== ADMIN PASSWORD (change this to your own) ==================
-ADMIN_PASSWORD = st.secrets["ADMIN_PASSWORD"]
+try:
+    ADMIN_PASSWORD = st.secrets["ADMIN_PASSWORD"]
+except Exception:
+    ADMIN_PASSWORD = None
 
 # ================== CUSTOM CSS ==================
 # NOTE: har custom box ab explicit text `color` bhi set karta hai, taaki
@@ -239,6 +244,37 @@ FEATURE_EXPLANATIONS = {
     },
 }
 
+# ================== EXTRA TEXT + MARATHI ==================
+TEXT['en'].update({'unsure_msg': "⚠️ UNSURE: some live checks failed. Do not enter passwords or OTPs.",
+    'download_report': "📥 Download report", 'tab_msg': "💬 Message / QR", 'tab_report': "🚩 Report",
+    'msg_label': "Paste an SMS or WhatsApp message:", 'qr_label': "Or upload a QR code image",
+    'scan': "Scan", 'no_link': "No website link found.", 'scam_words': "Warning words found:",
+    'report_label': "Which URL got a wrong result?", 'send': "Send report", 'thanks': "Report saved.",
+    'brand_alert': "🚨 Likely FAKE: this URL looks like {brand} but is not in its official domain list ({domain})."})
+TEXT['hi'].update({'unsure_msg': "⚠️ पक्का नहीं: कुछ जांच पूरी नहीं हुईं। पासवर्ड या OTP न डालें।"})
+TEXT['mr'] = {**TEXT['en'], **{
+    'title': "🛡️ फिशिंग URL डिटेक्टर", 'subtitle': "वेबसाइट लिंक सुरक्षित आहे का ते तपासा",
+    'lang_label': "🌐 भाषा", 'stat_total': "📊 एकूण तपासण्या", 'stat_phishing': "⚠️ फिशिंग",
+    'stat_safe': "✅ सुरक्षित", 'stat_verified': "🔒 थ्रेट-इंटेल पुष्टी",
+    'tab_single': "🔍 एक URL तपासा", 'tab_batch': "📂 अनेक URL (CSV)", 'url_input_label': "🔗 URL टाका:",
+    'check_button': "🔍 तपासा", 'empty_input': "आधी URL टाका!", 'checked_as': "ℹ️ असे तपासले:",
+    'phishing_title': "⚠️ फिशिंग आढळले", 'phishing_msg': "या लिंकवर क्लिक करू नका आणि माहिती भरू नका!",
+    'safe_title': "✅ सुरक्षित URL", 'safe_msg': "ही लिंक सुरक्षित वाटते, तरीही सावध राहा.",
+    'unsure_msg': "⚠️ खात्री नाही: काही तपासण्या पूर्ण झाल्या नाहीत. पासवर्ड किंवा OTP टाकू नका.",
+    'brand_alert': "🚨 कदाचित बनावट: ही URL {brand} सारखी दिसते पण अधिकृत डोमेन यादीत नाही ({domain}).",
+    'why_heading': "#### 🧠 हा निर्णय का?", 'live_heading': "#### 🔍 लाइव्ह तपासणी",
+    'tab_msg': "💬 मेसेज / QR", 'tab_report': "🚩 तक्रार", 'msg_label': "SMS किंवा WhatsApp मेसेज पेस्ट करा:",
+    'qr_label': "किंवा QR कोडचा फोटो अपलोड करा", 'scan': "स्कॅन करा", 'no_link': "लिंक सापडली नाही.",
+    'scam_words': "धोक्याचे शब्द:", 'report_label': "कोणत्या URL चा निकाल चुकला?",
+    'send': "पाठवा", 'thanks': "तक्रार नोंदवली.", 'download_report': "📥 रिपोर्ट डाउनलोड करा"}}
+for item in FEATURE_EXPLANATIONS.values():
+    item.setdefault('mr', item['en'])
+for key, text in {'SSLfinal_State': "SSL प्रमाणपत्र अवैध किंवा नाही", 'age_of_domain': "डोमेन खूप नवीन आहे",
+                  'DNSRecord': "DNS रेकॉर्ड सापडला नाही", 'Redirect': "अनेक वेळा रीडायरेक्ट झाले",
+                  'Prefix_Suffix': "डोमेन नावात हायफन (-) आहे"}.items():
+    if key in FEATURE_EXPLANATIONS:
+        FEATURE_EXPLANATIONS[key]['mr'] = (text, FEATURE_EXPLANATIONS[key]['en'][1])
+
 BRAND_DOMAINS = {
     'facebook': ['facebook.com', 'fb.com'], 'instagram': ['instagram.com'], 'whatsapp': ['whatsapp.com'],
     'google': ['google.com', 'accounts.google.com'], 'gmail': ['gmail.com', 'google.com'],
@@ -321,13 +357,15 @@ init_db()
 if 'lang' not in st.session_state:
     st.session_state.lang = 'en'
 
+LANGS = {'English': 'en', 'हिन्दी': 'hi', 'मराठी': 'mr'}
 lang_choice = st.selectbox(
-    TEXT[st.session_state.lang]['lang_label'],
-    options=['English', 'हिन्दी'],
-    index=0 if st.session_state.lang == 'en' else 1,
+    "🌐 Language / भाषा", list(LANGS),
+    index=list(LANGS.values()).index(st.session_state.lang),
     label_visibility="collapsed"
 )
-st.session_state.lang = 'en' if lang_choice == 'English' else 'hi'
+if LANGS[lang_choice] != st.session_state.lang:
+    st.session_state.lang = LANGS[lang_choice]
+    st.rerun()
 L = st.session_state.lang
 t = TEXT[L]
 
@@ -358,12 +396,55 @@ CACHE_TTL = 60
 MIN_SECONDS_BETWEEN_CHECKS = 2
 
 
+BRAND_DOMAINS.update({
+    'yahoo': ['yahoo.com', 'yahoo.co.in', 'yahoo.in'], 'youtube': ['youtube.com'],
+    'outlook': ['outlook.com', 'live.com'], 'snapchat': ['snapchat.com'],
+    'telegram': ['telegram.org'], 'reddit': ['reddit.com'], 'dropbox': ['dropbox.com'],
+    'adobe': ['adobe.com'], 'spotify': ['spotify.com'], 'ebay': ['ebay.com'],
+    'walmart': ['walmart.com'], 'myntra': ['myntra.com'], 'meesho': ['meesho.com'],
+    'snapdeal': ['snapdeal.com'], 'zomato': ['zomato.com'], 'swiggy': ['swiggy.com'],
+    'phonepe': ['phonepe.com'], 'irctc': ['irctc.co.in'],
+    'axisbank': ['axisbank.com', 'axis.bank.in'], 'kotak': ['kotak.com', 'kotak.bank.in'],
+    'sbi': ['sbi.co.in', 'onlinesbi.sbi', 'sbi.bank.in'],
+})
+# real websites that only look similar to a brand
+SAFE_DOMAINS = ['apply.com', 'mail.com', 'microsoftonline.com']
+LOOKALIKES = str.maketrans({'0': 'o', '1': 'l', '3': 'e', '5': 's'})
+
+
+def one_letter_off(a, b):
+    if a == b or abs(len(a) - len(b)) > 1:
+        return False
+    i = 0
+    while i < min(len(a), len(b)) and a[i] == b[i]:
+        i += 1
+    return a[i+1:] == b[i+1:] or a[i+1:] == b[i:] or a[i:] == b[i+1:]
+
+
+def letters_swapped(a, b):
+    return len(a) == len(b) and any(
+        a[:i] + a[i+1] + a[i] + a[i+2:] == b for i in range(len(a) - 1))
+
+
 def check_brand_impersonation(url, clean_domain):
-    url_lower = url.lower()
-    for brand, official_domains in BRAND_DOMAINS.items():
-        if brand in url_lower:
-            is_official = any(clean_domain == d or clean_domain.endswith('.' + d) for d in official_domains)
-            if not is_official:
+    domain = clean_domain.lower()
+    official = SAFE_DOMAINS + [d for ds in BRAND_DOMAINS.values() for d in ds]
+    if any(domain == d or domain.endswith('.' + d) for d in official):
+        return None
+    words = re.split(r'[.\-]', domain)
+    for brand in BRAND_DOMAINS:
+        if brand in url.lower():
+            return brand
+        for word in words:
+            fixed = word.translate(LOOKALIKES).replace('rn', 'm').replace('vv', 'w')
+            if fixed == brand:
+                return brand
+            if len(brand) >= 4 and (one_letter_off(word, brand) or letters_swapped(word, brand)):
+                return brand
+            # spelling mistake inside a joined name, e.g. "mymicrosftlogin"
+            n = len(brand)
+            if n >= 6 and any(one_letter_off(word[i:i+k], brand) or letters_swapped(word[i:i+k], brand)
+                              for k in (n - 1, n, n + 1) for i in range(len(word) - k + 1)):
                 return brand
     return None
 
@@ -380,13 +461,15 @@ def fetch_openphish_feed():
 
 
 def check_threat_intel(url, clean_domain):
-    feed = fetch_openphish_feed()
-    if not feed:
-        return None, None
-    if url in feed:
-        return "Phishing", "OpenPhish"
-    for entry in feed:
-        if clean_domain and clean_domain in entry:
+    def key(u):
+        x = urlparse(u)
+        return ((x.hostname or '').removeprefix('www.'), x.path.rstrip('/'), x.query)
+
+    host, path, query = key(url)
+    for entry in fetch_openphish_feed():
+        e_host, e_path, e_query = key(entry)
+        # same link, or the feed lists the whole website
+        if host == e_host and ((path, query) == (e_path, e_query) or (not e_path and not e_query)):
             return "Phishing", "OpenPhish"
     return None, None
 
@@ -543,7 +626,7 @@ def extract_features(url):
     return pd.DataFrame([row]), live_info, f, clean_domain
 
 
-def get_top_reasons(feature_values, top_n=4):
+def get_top_reasons(feature_values, live_info_age, top_n=4):
     importances = model.feature_importances_
     scored = []
     for i, col in enumerate(feature_columns):
@@ -554,7 +637,7 @@ def get_top_reasons(feature_values, top_n=4):
     top = scored[:top_n]
     reasons = []
     for col, importance in top:
-        if col in FEATURE_EXPLANATIONS:
+        if col in FEATURE_EXPLANATIONS and not (col == 'age_of_domain' and live_info_age is None):
             suspicious_text, _ = FEATURE_EXPLANATIONS[col][L]
             reasons.append(suspicious_text)
     if not reasons:
@@ -576,7 +659,7 @@ def predict_url(clean_url):
     legit_idx = classes.index(1)
     model_confidence = probability[phishing_idx] * 100 if prediction == -1 else probability[legit_idx] * 100
     model_label = "Phishing" if prediction == -1 else "Safe"
-    reasons = get_top_reasons(feature_values)
+    reasons = get_top_reasons(feature_values, live_info['age_days'])
     verified_label, verified_source = check_threat_intel(clean_url, clean_domain)
     brand = check_brand_impersonation(clean_url, clean_domain)
 
@@ -585,6 +668,8 @@ def predict_url(clean_url):
         final_label, final_confidence = "Phishing", 99.0
     elif brand:
         final_label, final_confidence = "Phishing", max(model_confidence, 85.0)
+    elif final_label == "Safe" and not (live_info['ssl_ok'] and live_info['page_fetched']):
+        final_label = "Unsure"
 
     return final_label, final_confidence, reasons, live_info, verified_label, verified_source, brand, model_label, model_confidence, features_df
 
@@ -593,16 +678,83 @@ def predict_url(clean_url):
 if 'last_check_time' not in st.session_state:
     st.session_state.last_check_time = 0
 
-# ================== STATS BAR ==================
-total_checks, total_phishing, total_safe, total_verified = get_stats()
-s1, s2, s3, s4 = st.columns(4)
-s1.metric(t['stat_total'], total_checks)
-s2.metric(t['stat_phishing'], total_phishing)
-s3.metric(t['stat_safe'], total_safe)
-s4.metric(t['stat_verified'], total_verified)
+# ================== STYLE ==================
+st.markdown("""<style>
+.block-container {max-width: 760px; padding-top: 2.5rem;}
+.stButton > button, .stDownloadButton > button {border-radius: 10px; border: 0; background: #1d4ed8; color: #fff; font-weight: 600; padding: .6rem 1.4rem;}
+.stButton > button:hover, .stDownloadButton > button:hover {background: #1e40af; color: #fff;}
+.stTextInput input {padding: .8rem; font-size: 1.05rem;}
+[data-testid="stExpander"] summary {background: rgba(59,130,246,.14); border-radius: 10px; font-weight: 600; padding: .7rem 1rem;}
+.result-safe, .result-phishing {font-size: 1.5rem; border-radius: 14px; padding: 1.4rem; text-align: center;}
+</style>""", unsafe_allow_html=True)
+
+# ================== PAGE SWITCH ==================
+page = st.radio("Page", ["🔍 Checker", "🔐 Admin"], horizontal=True, label_visibility="collapsed")
+
+if page == "🔐 Admin":
+    pwd = st.text_input("Admin password", type="password")
+    if not ADMIN_PASSWORD or pwd != ADMIN_PASSWORD:
+        if pwd:
+            st.error(t['admin_password_wrong'])
+        st.stop()
+    dash, history, reports, accuracy = st.tabs(["📊 Dashboard", "🕘 Recent checks", "🚩 Reports", "🎯 Accuracy"])
+    with accuracy:
+        st.write("Upload a CSV with columns url and label (safe or phishing). First 100 rows are tested.")
+        test_file = st.file_uploader("Test CSV", type=['csv'])
+        if test_file is not None and st.button("Run test"):
+            data = pd.read_csv(test_file).head(100)
+            data.columns = [c.strip().lower() for c in data.columns]
+            if not {'url', 'label'} <= set(data.columns):
+                st.error("The CSV needs url and label columns.")
+                st.stop()
+            rows = []
+            with st.spinner("Testing..."):
+                for raw, label in zip(data['url'].astype(str), data['label'].astype(str)):
+                    url, error = validate_and_clean_url(raw)
+                    actual = label.strip().lower()
+                    if error or actual not in ('safe', 'phishing'):
+                        continue
+                    try:
+                        result = predict_url(url)
+                    except Exception:
+                        continue
+                    # threat feed left out, so this measures the model and brand rule
+                    guess = 'phishing' if result[6] or result[7] == 'Phishing' else 'safe'
+                    rows.append({'url': url, 'actual': actual, 'predicted': guess})
+            if rows:
+                r = pd.DataFrame(rows)
+                hit = ((r.actual == 'phishing') & (r.predicted == 'phishing')).sum()
+                said = (r.predicted == 'phishing').sum()
+                real = (r.actual == 'phishing').sum()
+                m1, m2, m3 = st.columns(3)
+                m1.metric("Accuracy", f"{(r.actual == r.predicted).mean():.1%}")
+                m2.metric("Precision", f"{hit / said:.1%}" if said else "-")
+                m3.metric("Recall", f"{hit / real:.1%}" if real else "-")
+                st.caption(f"{len(r)} of {len(data)} rows tested. Wrong results are listed below.")
+                st.dataframe(r[r.actual != r.predicted], hide_index=True)
+    with dash:
+        total_checks, total_phishing, total_safe, total_verified = get_stats()
+        s1, s2, s3, s4 = st.columns(4)
+        s1.metric(t['stat_total'], total_checks)
+        s2.metric(t['stat_phishing'], total_phishing)
+        s3.metric(t['stat_safe'], total_safe)
+        s4.metric(t['stat_verified'], total_verified)
+    with history:
+        hist_df = get_recent_checks(50)
+        st.dataframe(hist_df, hide_index=True)
+        sure = st.checkbox("I want to delete all history")
+        if st.button("🗑️ Delete history", disabled=not sure):
+            clear_history()
+            st.rerun()
+    with reports:
+        conn = sqlite3.connect(DB_PATH)
+        conn.execute('CREATE TABLE IF NOT EXISTS reports (url TEXT, created TEXT)')
+        st.dataframe(pd.read_sql_query('SELECT * FROM reports', conn), hide_index=True)
+        conn.close()
+    st.stop()
 
 # ================== TABS ==================
-tab1, tab2 = st.tabs([t['tab_single'], t['tab_batch']])
+tab1, tab2, tab3, tab4 = st.tabs([t['tab_single'], t['tab_batch'], t['tab_msg'], t['tab_report']])
 
 # ---------------------------------------------------------------
 # TAB 1: SINGLE URL CHECK
@@ -640,6 +792,8 @@ with tab1:
             if final_label == "Phishing":
                 st.markdown(f'<div class="result-phishing">{t["phishing_title"]}<br>{final_confidence:.1f}%</div>', unsafe_allow_html=True)
                 st.error(t['phishing_msg'])
+            elif final_label == "Unsure":
+                st.warning(t['unsure_msg'])
             else:
                 st.markdown(f'<div class="result-safe">{t["safe_title"]}<br>{final_confidence:.1f}%</div>', unsafe_allow_html=True)
                 st.success(t['safe_msg'])
@@ -661,26 +815,25 @@ with tab1:
             insert_check(clean_url, final_label, final_confidence, live_info['dns_ok'], live_info['ssl_ok'],
                          live_info['age_days'], verified_label, verified_source, brand)
 
-            st.markdown(t['why_heading'])
-            if reasons:
-                for r in reasons:
+            report = (f"URL: {clean_url}\nResult: {final_label}\nModel confidence: {model_confidence:.1f}%\n"
+                      f"Brand warning: {brand or '-'}\n" + "\n".join(reasons))
+            st.download_button(t['download_report'], report, file_name="url_report.txt", on_click="ignore")
+
+            with st.expander("🧠 " + t['why_heading'].replace('#', '').replace('🧠', '').strip()):
+                for r in reasons or [t['no_signal']]:
                     st.markdown(f'<div class="reason-box">• {r}</div>', unsafe_allow_html=True)
-            else:
-                st.markdown(f'<div class="reason-box">{t["no_signal"]}</div>', unsafe_allow_html=True)
 
-            st.markdown(t['live_heading'])
-            c1, c2, c3 = st.columns(3)
-            c1.metric("DNS", t['dns_found'] if live_info['dns_ok'] else t['dns_not_found'])
-            c2.metric(t['domain_age'], f"{live_info['age_days']} {t['days']}" if live_info['age_days'] else t['unknown'])
-            c3.metric("SSL", t['ssl_valid'] if live_info['ssl_ok'] else t['ssl_invalid'])
-
-            c4, c5, c6 = st.columns(3)
-            c4.metric("Favicon", t['favicon_same'] if live_info['favicon'] == 1 else t['favicon_diff'])
-            c5.metric("Redirect", t['redirect_normal'] if live_info['redirect'] == 1 else (t['redirect_some'] if live_info['redirect'] == 0 else t['redirect_many']))
-            c6.metric("Iframe", t['iframe_none'] if live_info['iframe'] == 1 else t['iframe_present'])
-
-            if not live_info['page_fetched']:
-                st.caption(t['page_fetch_fail'])
+            with st.expander("🔍 " + t['live_heading'].replace('#', '').replace('🔍', '').strip()):
+                c1, c2, c3 = st.columns(3)
+                c1.metric("DNS", t['dns_found'] if live_info['dns_ok'] else t['dns_not_found'])
+                c2.metric(t['domain_age'], f"{live_info['age_days']} {t['days']}" if live_info['age_days'] else t['unknown'])
+                c3.metric("SSL", t['ssl_valid'] if live_info['ssl_ok'] else t['ssl_invalid'])
+                c4, c5, c6 = st.columns(3)
+                c4.metric("Favicon", t['favicon_same'] if live_info['favicon'] == 1 else t['favicon_diff'])
+                c5.metric("Redirect", t['redirect_normal'] if live_info['redirect'] == 1 else (t['redirect_some'] if live_info['redirect'] == 0 else t['redirect_many']))
+                c6.metric("Iframe", t['iframe_none'] if live_info['iframe'] == 1 else t['iframe_present'])
+                if not live_info['page_fetched']:
+                    st.caption(t['page_fetch_fail'])
 
             with st.expander(t['features_expander']):
                 st.dataframe(features_df.T.rename(columns={0: 'Value'}))
@@ -688,23 +841,6 @@ with tab1:
         except Exception as e:
             st.error(t['error_generic'])
             st.caption(f"{t['technical_detail']} {type(e).__name__}")
-
-    hist_df = get_recent_checks(20)
-    if not hist_df.empty:
-        st.markdown("---")
-        st.markdown(t['history_heading'])
-        st.dataframe(hist_df, use_container_width=True, hide_index=True)
-
-        # ---- Password-protected clear history ----
-        with st.expander(t['clear_history_expander']):
-            pwd = st.text_input(t['admin_password_label'], type="password", key="admin_pwd_input")
-            if st.button(t['admin_password_button'], key="admin_pwd_confirm"):
-                if pwd == ADMIN_PASSWORD:
-                    clear_history()
-                    st.success(t['admin_password_success'])
-                    st.rerun()
-                else:
-                    st.error(t['admin_password_wrong'])
 
 # ---------------------------------------------------------------
 # TAB 2: BATCH SCAN
@@ -767,3 +903,45 @@ with tab2:
 # ================== FOOTER ==================
 st.markdown("---")
 st.markdown(f"<p style='text-align:center; color:#6b7280; font-size:13px;'>{t['footer']}</p>", unsafe_allow_html=True)
+
+# ---------------------------------------------------------------
+# TAB 3: MESSAGE AND QR CHECK
+# ---------------------------------------------------------------
+with tab3:
+    message = st.text_area(t['msg_label'])
+    qr_file = st.file_uploader(t['qr_label'], type=['png', 'jpg', 'jpeg'])
+    if st.button(t['scan']):
+        if qr_file is not None:
+            img = cv2.imdecode(np.frombuffer(qr_file.getvalue(), np.uint8), cv2.IMREAD_COLOR)
+            if img is not None:
+                message += " " + cv2.QRCodeDetector().detectAndDecode(img)[0]
+        found = [w for w in ['urgent', 'otp', 'kyc', 'blocked', 'lottery', 'prize', 'verify']
+                 if re.search(rf'\b{w}\b', message.lower())]
+        if found:
+            st.warning(f"{t['scam_words']} {', '.join(found)}")
+        links = re.findall(r'(?<![@\w])(?:https?://)?(?:[\w-]+\.)+[a-zA-Z]{2,}(?:/\S*)?', message)
+        if not links:
+            st.info(t['no_link'])
+        for link in links[:5]:
+            url, error = validate_and_clean_url(link.rstrip('.,)'))
+            if error:
+                st.warning(f"{link}: {error}")
+                continue
+            try:
+                label, _, _, _, _, _, brand, *_ = predict_url(url)
+                st.write(f"`{url}` → **{label}**" + (f" ({brand}?)" if brand else ""))
+            except Exception:
+                st.error(t['error_generic'])
+
+# ---------------------------------------------------------------
+# TAB 4: REPORT A WRONG RESULT
+# ---------------------------------------------------------------
+with tab4:
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute('CREATE TABLE IF NOT EXISTS reports (url TEXT, created TEXT)')
+    wrong = st.text_input(t['report_label'])
+    if st.button(t['send']) and wrong.strip():
+        conn.execute('INSERT INTO reports VALUES (?, ?)', (wrong.strip()[:500], str(datetime.now())))
+        conn.commit()
+        st.success(t['thanks'])
+    conn.close()
